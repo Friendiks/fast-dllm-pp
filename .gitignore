@@ -1,1 +1,3 @@
 FastdLLM_plusplus/
+__pycache__/
+.vscode/
