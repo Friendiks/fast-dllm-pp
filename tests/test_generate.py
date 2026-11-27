@@ -63,3 +63,167 @@ def test_get_confidences_seed() -> None:
   generate.set_random(seed)
   conf_b, pos_b = generate.get_confidences(logits=logits, temperature=1, mode="random")
   assert (conf_a == conf_b).min() == 1 and (pos_a == pos_b).min() == 1
+
+def test_threshold_decoding_few() -> None:
+  probs = torch.tensor([[
+    [0.95, 0.05],
+    [0.30, 0.70],
+    [0.04, 0.96],
+    [0.60, 0.40]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.threshold_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    threshold=0.9,
+    mask_index=torch.tensor([[1, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[1, 0, 1, 0]], dtype=torch.bool))
+
+def test_threshold_decoding_none() -> None:
+  probs = torch.tensor([[
+    [0.95, 0.05],
+    [0.30, 0.70],
+    [0.04, 0.96],
+    [0.60, 0.40]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.threshold_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    threshold=0.99,
+    mask_index=torch.tensor([[1, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[0, 0, 1, 0]], dtype=torch.bool))
+
+def test_threshold_decoding_masking() -> None:
+  probs = torch.tensor([[
+    [0.95, 0.05],
+    [0.30, 0.70],
+    [0.04, 0.96],
+    [0.60, 0.40]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.threshold_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    threshold=0.9,
+    mask_index=torch.tensor([[1, 1, 0, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[1, 0, 0, 0]], dtype=torch.bool))
+
+def test_threshold_decoding_all_unmasked() -> None:
+  B, L, V = 5, 10, 50
+  logits = torch.rand(B, L, V)
+  index, position = generate.threshold_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    threshold=0.4,
+    mask_index=torch.zeros((B, L), dtype=torch.bool, device=logits.device)
+  )
+  assert index.max() != 1
+
+def test_factor_decoding_few() -> None:
+  probs = torch.tensor([[
+    [0.99, 0.01],
+    [0.95, 0.05],
+    [0.80, 0.20],
+    [0.70, 0.30]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.factor_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    factor=1.0,
+    mask_index=torch.tensor([[1, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[1, 1, 1, 0]], dtype=torch.bool))
+
+def test_factor_decoding_sorting() -> None:
+  probs = torch.tensor([[
+    [0.30, 0.70],
+    [0.99, 0.01],
+    [0.20, 0.80],
+    [0.95, 0.05]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.factor_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    factor=1.0,
+    mask_index=torch.tensor([[1, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[0, 1, 1, 1]], dtype=torch.bool))
+  assert torch.equal(position, torch.tensor([[1, 0, 1, 0]]))
+
+def test_factor_decoding_masking() -> None:
+  probs = torch.tensor([[
+    [0.99, 0.01],
+    [0.72, 0.28],
+    [0.75, 0.25],
+    [0.65, 0.35]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.factor_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    factor=1.0,
+    mask_index=torch.tensor([[0, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[0, 1, 1, 0]], dtype=torch.bool))
+
+def test_factor_decoding_none() -> None:
+  probs = torch.tensor([[
+    [0.95, 0.05],
+    [0.80, 0.20],
+    [0.70, 0.30],
+    [0.60, 0.40]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.factor_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    factor=0.2,
+    mask_index=torch.tensor([[0, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[0, 1, 0, 0]], dtype=torch.bool))
+
+
+def test_factor_decoding_equal_confidences() -> None:
+  B, L, V = 1, 32, 2
+  probs = torch.full((B, L, V), 0.5, dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.factor_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    factor=1.5,
+    mask_index=torch.ones((B, L), dtype=torch.bool, device=logits.device)
+  )
+  assert index.sum() == 1
+
+def test_factor_decoding_batch() -> None:
+  probs = torch.tensor([
+    [
+      [0.99, 0.01],
+      [0.95, 0.05],
+      [0.85, 0.15],
+      [0.70, 0.30]
+    ],
+    [
+      [0.55, 0.45],
+      [0.58, 0.42],
+      [0.52, 0.48],
+      [0.56, 0.44]
+    ]
+  ], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.factor_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    factor=0.8,
+    mask_index=torch.ones((2, 4), dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([
+    [1, 1, 1, 0],
+    [0, 1, 0, 0]
+  ], dtype=torch.bool))
+
+def test_factor_decoding_all_unmasked() -> None:
+  B, L, V = 5, 10, 50
+  logits = torch.rand(B, L, V)
+  index, position = generate.factor_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    factor=1.0,
+    mask_index=torch.zeros((B, L), dtype=torch.bool, device=logits.device)
+  )
+  assert index.max() != 1
