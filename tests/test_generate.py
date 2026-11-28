@@ -227,3 +227,169 @@ def test_factor_decoding_all_unmasked() -> None:
     mask_index=torch.zeros((B, L), dtype=torch.bool, device=logits.device)
   )
   assert index.max() != 1
+
+def test_freche_decoding_few() -> None:
+  probs = torch.tensor([[
+    [0.98, 0.02],
+    [0.90, 0.10],
+    [0.80, 0.20],
+    [0.70, 0.30]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.freche_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    margin=0.25,
+    mask_index=torch.tensor([[1, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[1, 1, 1, 0]], dtype=torch.bool))
+
+
+def test_freche_decoding_sorting() -> None:
+  probs = torch.tensor([[
+    [0.30, 0.70],
+    [0.98, 0.02],
+    [0.20, 0.80],
+    [0.90, 0.10]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.freche_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    margin=0.25,
+    mask_index=torch.tensor([[1, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[0, 1, 1, 1]], dtype=torch.bool))
+  assert torch.equal(position, torch.tensor([[1, 0, 1, 0]]))
+
+
+def test_freche_decoding_masking() -> None:
+  probs = torch.tensor([[
+    [0.99, 0.01],
+    [0.72, 0.28],
+    [0.75, 0.25],
+    [0.65, 0.35]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.freche_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    margin=0,
+    mask_index=torch.tensor([[0, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[0, 1, 1, 0]], dtype=torch.bool))
+
+
+def test_freche_decoding_none() -> None:
+  probs = torch.tensor([[
+    [0.95, 0.05],
+    [0.80, 0.20],
+    [0.70, 0.30],
+    [0.60, 0.40]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.freche_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    margin=0.7,
+    mask_index=torch.tensor([[0, 1, 1, 1]], dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([[0, 1, 0, 0]], dtype=torch.bool))
+
+
+def test_freche_decoding_batch() -> None:
+  probs = torch.tensor([
+    [
+      [0.99, 0.01],
+      [0.98, 0.02],
+      [0.70, 0.30],
+      [0.55, 0.45]
+    ],
+    [
+      [0.55, 0.45],
+      [0.58, 0.42],
+      [0.52, 0.48],
+      [0.56, 0.44]
+    ]
+  ], dtype=torch.float64)
+  logits = torch.log(probs)
+  index, position = generate.freche_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    margin=0.25,
+    mask_index=torch.ones((2, 4), dtype=torch.bool, device=logits.device)
+  )
+  assert torch.equal(index, torch.tensor([
+    [1, 1, 1, 0],
+    [0, 1, 0, 0]
+  ], dtype=torch.bool))
+
+
+def test_freche_decoding_all_unmasked() -> None:
+  B, L, V = 5, 10, 50
+  logits = torch.rand(B, L, V)
+  index, position = generate.freche_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    margin=0.25,
+    mask_index=torch.zeros((B, L), dtype=torch.bool, device=logits.device)
+  )
+  assert index.max() != 1
+
+def test_freche_decoding_equal_confidences() -> None:
+  B, L, V = 1, 32, 2
+  probs = torch.tensor([0.9, 0.1], dtype=torch.float64).repeat(B, L, 1)
+  logits = torch.log(probs)
+  mask_index = torch.ones((B, L), dtype=torch.bool, device=logits.device)
+  margin = 0.25
+
+  factor_index, factor_pos = generate.factor_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    factor=1-margin, mask_index=mask_index
+  )
+  freche_index, freche_pos = generate.freche_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    margin=margin, mask_index=mask_index
+  )
+
+  assert factor_index.sum() == freche_index.sum()
+  assert freche_index.sum() == 6
+
+def test_freche_decoding_advantage() -> None:
+  probs = torch.tensor([[
+    [0.99, 0.01],
+    [0.98, 0.02],
+    [0.70, 0.30],
+    [0.55, 0.45]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  mask_index = torch.ones((1, 4), dtype=torch.bool, device=logits.device)
+  margin = 0.25
+
+  factor_index, factor_pos = generate.factor_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    factor=1-margin, mask_index=mask_index
+  )
+  freche_index, freche_pos = generate.freche_decoding(
+    logits=logits, mode="low_confidences", temperature=0,
+    margin=margin, mask_index=mask_index
+  )
+
+  assert factor_index.sum() == 2
+  assert freche_index.sum() == 3
+  assert freche_index.sum() > factor_index.sum()
+
+def test_freche_decoding_margin() -> None:
+  probs = torch.tensor([[
+    [0.99, 0.01],
+    [0.98, 0.02],
+    [0.70, 0.30],
+    [0.55, 0.45]
+  ]], dtype=torch.float64)
+  logits = torch.log(probs)
+  mask_index = torch.ones((1, 4), dtype=torch.bool, device=logits.device)
+
+  counts = []
+  for margin in [0, 0.25, 0.5, 0.97]:
+    index, position = generate.freche_decoding(
+      logits=logits, mode="low_confidences", temperature=0,
+      margin=margin, mask_index=mask_index
+    )
+    counts.append(index.sum().item())
+
+  assert counts == [3, 3, 2, 1]
+  assert all(counts[i] >= counts[i+1] for i in range(len(counts)-1))

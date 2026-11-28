@@ -75,3 +75,35 @@ def factor_decoding(
     )
     index = mask_index & index
     return index, positions
+
+def freche_decoding(
+        logits: torch.Tensor,
+        mode: str,
+        temperature: float,
+        margin: float,
+        mask_index: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    confidences, positions = get_confidences(
+        logits=logits, mode=mode, temperature=temperature
+    )
+    B, L = confidences.shape
+    masked_conf = confidences.masked_fill(~mask_index, -torch.inf)
+    argmaxes = masked_conf.argmax(dim=-1, keepdim=True)
+    argmax_index = torch.zeros_like(mask_index).scatter_(
+        dim=1, index=argmaxes, value=True
+    )
+    sort_confs, indices = torch.sort(masked_conf, dim=-1, descending=True)
+    freche_upper = 1 - sort_confs
+    freche_lower = 1 - freche_upper.cumsum(dim=-1)
+    freche_lower_negative_mask = (freche_lower < 0)
+    freche_lower[freche_lower_negative_mask] = 0
+    freche_score = freche_lower - freche_upper
+    conf_index_rearranged = (freche_score > margin).cumprod(dim=-1).bool()
+    conf_index = torch.zeros_like(conf_index_rearranged)
+    conf_index.scatter_(dim=1, index=indices, src=conf_index_rearranged)
+    index = mask_index & conf_index
+    index = torch.where(
+        index.max(dim=-1, keepdim=True).values == 0, argmax_index, index
+    )
+    index = mask_index & index
+    return index, positions
