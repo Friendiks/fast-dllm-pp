@@ -93,12 +93,8 @@ def freche_decoding(
         dim=1, index=argmaxes, value=True
     )
     sort_confs, indices = torch.sort(masked_conf, dim=-1, descending=True)
-    freche_upper = 1 - sort_confs
-    freche_lower = 1 - freche_upper.cumsum(dim=-1)
-    freche_lower_negative_mask = (freche_lower < 0)
-    freche_lower[freche_lower_negative_mask] = 0
-    freche_score = freche_lower - freche_upper
-    conf_index_rearranged = (freche_score > margin).cumprod(dim=-1).bool()
+    freche_score = (1 - sort_confs) + (1 - sort_confs).cumsum(dim=-1)
+    conf_index_rearranged = (freche_score < 1 - margin).cumprod(dim=-1).bool()
     conf_index = torch.zeros_like(conf_index_rearranged)
     conf_index.scatter_(dim=1, index=indices, src=conf_index_rearranged)
     index = mask_index & conf_index
